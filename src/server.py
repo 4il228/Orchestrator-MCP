@@ -41,13 +41,22 @@ def _sync_state_from_plan() -> None:
                 depends_on=list(pd.depends_on),
                 status=PhaseStatus(pd.status),
                 parallel=pd.parallel,
+                file_scope=list(pd.file_scope),
             )
             state_machine.register_phase(phase)
         else:
             phase.status = PhaseStatus(pd.status)
+            phase.parallel = pd.parallel
+            phase.file_scope = list(pd.file_scope)
 
 
-def _append_agents_log(phase_id: str, summary: str, commit_hash: str) -> None:
+def _append_agents_log(
+    phase_id: str,
+    summary: str,
+    commit_hash: str,
+    executor_name: str = "Unknown",
+    problems: str = "",
+) -> None:
     plan = _load_plan()
     phase_name = phase_id
     for p in plan.phases:
@@ -56,11 +65,12 @@ def _append_agents_log(phase_id: str, summary: str, commit_hash: str) -> None:
             break
 
     today = date.today().isoformat()
-    entry = f"""## [{today}] {phase_id}: {phase_name}
-* **Исполнитель:** Агент (Phase 3)
+    problems_text = problems if problems else "Нет."
+    entry = f"""## [{today}] {phase_id}: {phase_name} (Успешно)
+* **Исполнитель:** {executor_name}
 * **Что сделано:** {summary}
 * **Git Commit:** `{commit_hash}`
-* **Проблемы в процессе:** Нет.
+* **Проблемы в процессе:** {problems_text}
 
 """
     with open(str(AGENTS_PATH), "a", encoding="utf-8") as f:
@@ -91,6 +101,31 @@ def _set_plan_status(phase_id: str, status: str) -> None:
             p.status = status
             break
     _save_plan(plan)
+
+
+def _create_file_backups() -> None:
+    for path in (PLAN_PATH, SPEC_PATH, AGENTS_PATH):
+        try:
+            content = path.read_text(encoding="utf-8")
+            state_machine.backup_file(str(path), content)
+        except Exception:
+            pass
+
+
+def _validate_plan_or_restore() -> str | None:
+    from .file_parser import ParseError, ValidationError
+    try:
+        _load_plan()
+        return None
+    except (ParseError, ValidationError, Exception):
+        for path in (PLAN_PATH, SPEC_PATH, AGENTS_PATH):
+            backup = state_machine.restore_backup(str(path))
+            if backup is not None:
+                try:
+                    path.write_text(backup, encoding="utf-8")
+                except Exception:
+                    pass
+        return "Error: Структура PLAN.md повреждена. Файлы восстановлены из бэкапа."
 
 
 # ── Tool declarations ──────────────────────────────────────────────
@@ -135,6 +170,8 @@ async def list_tools() -> list[Tool]:
                 "properties": {
                     "phase_id": {"type": "string", "description": "ID of phase"},
                     "summary": {"type": "string", "description": "Phase completion summary"},
+                    "executor_name": {"type": "string", "description": "Executor/AI model name"},
+                    "problems": {"type": "string", "description": "Problems encountered during phase execution"},
                 },
                 "required": ["phase_id", "summary"],
             },
@@ -169,7 +206,10 @@ async def call_tool(name: str, arguments: dict) -> list[TextContent]:
         )
     elif name == "complete_phase":
         return await handle_complete_phase(
-            arguments["phase_id"], arguments["summary"]
+            arguments["phase_id"],
+            arguments["summary"],
+            arguments.get("executor_name", "Unknown"),
+            arguments.get("problems", ""),
         )
     elif name == "fail_phase":
         return await handle_fail_phase(arguments["phase_id"], arguments["error_log"])
@@ -226,6 +266,7 @@ async def handle_get_project_state() -> list[TextContent]:
 
 
 async def handle_start_phase(phase_id: str) -> list[TextContent]:
+    _create_file_backups()
     _sync_state_from_plan()
 
     phase = state_machine.get_phase(phase_id)
@@ -249,6 +290,37 @@ async def handle_start_phase(phase_id: str) -> list[TextContent]:
                 )
             ]
 
+        if phase.parallel:
+            in_progress_parallel = state_machine.get_in_progress_parallel_phases()
+            for other in in_progress_parallel:
+                if other.id == phase_id:
+                    continue
+                start_commit = state_machine.get_start_commit(other.id)
+                if not start_commit:
+                    continue
+                other_branch = f"feature/{other.id}"
+                if not git_mgr.branch_exists(other_branch):
+                    continue
+                try:
+                    other_files = git_mgr.get_modified_files_between(
+                        start_commit, other_branch
+                    )
+                except GitError:
+                    other_files = []
+                if phase.file_scope:
+                    for scope_pattern in phase.file_scope:
+                        match = any(
+                            f.startswith(scope_pattern) or f == scope_pattern
+                            for f in other_files
+                        )
+                        if match:
+                            return [
+                                TextContent(
+                                    type="text",
+                                    text="Error: Конфликт файлов. Выполняй фазы строго последовательно",
+                                )
+                            ]
+
         state_machine.transition(phase_id, PhaseStatus.IN_PROGRESS)
 
         branch_name = f"feature/{phase_id}"
@@ -264,6 +336,10 @@ async def handle_start_phase(phase_id: str) -> list[TextContent]:
 
         state_machine.set_start_commit(phase_id, divergence)
 
+        error = _validate_plan_or_restore()
+        if error:
+            return [TextContent(type="text", text=error)]
+
         return [
             TextContent(
                 type="text",
@@ -275,6 +351,7 @@ async def handle_start_phase(phase_id: str) -> list[TextContent]:
 
 
 async def handle_commit_phase(phase_id: str, commit_message: str) -> list[TextContent]:
+    _create_file_backups()
     _sync_state_from_plan()
 
     phase = state_machine.get_phase(phase_id)
@@ -301,7 +378,13 @@ async def handle_commit_phase(phase_id: str, commit_message: str) -> list[TextCo
         return [TextContent(type="text", text=f"Error: {e}")]
 
 
-async def handle_complete_phase(phase_id: str, summary: str) -> list[TextContent]:
+async def handle_complete_phase(
+    phase_id: str,
+    summary: str,
+    executor_name: str = "Unknown",
+    problems: str = "",
+) -> list[TextContent]:
+    _create_file_backups()
     _sync_state_from_plan()
 
     phase = state_machine.get_phase(phase_id)
@@ -327,7 +410,6 @@ async def handle_complete_phase(phase_id: str, summary: str) -> list[TextContent
         branch_name = f"feature/{phase_id}"
         current_branch = git_mgr.get_current_branch()
 
-        # Ensure we're on the feature branch
         if current_branch != branch_name:
             git_mgr.switch_branch(branch_name)
 
@@ -337,7 +419,11 @@ async def handle_complete_phase(phase_id: str, summary: str) -> list[TextContent
         merge_hash = git_mgr.merge_branch(branch_name, "main")
         git_mgr.delete_branch(branch_name)
 
-        _append_agents_log(phase_id, summary, merge_hash)
+        _append_agents_log(phase_id, summary, merge_hash, executor_name, problems)
+
+        error = _validate_plan_or_restore()
+        if error:
+            return [TextContent(type="text", text=error)]
 
         return [
             TextContent(
@@ -350,6 +436,7 @@ async def handle_complete_phase(phase_id: str, summary: str) -> list[TextContent
 
 
 async def handle_fail_phase(phase_id: str, error_log: str) -> list[TextContent]:
+    _create_file_backups()
     _sync_state_from_plan()
 
     phase = state_machine.get_phase(phase_id)
@@ -386,6 +473,10 @@ async def handle_fail_phase(phase_id: str, error_log: str) -> list[TextContent]:
 
         if not git_mgr.is_repo_clean():
             git_mgr.commit(f"Fail phase {phase_id}: {error_log[:60]}")
+
+        error = _validate_plan_or_restore()
+        if error:
+            return [TextContent(type="text", text=error)]
 
         return [
             TextContent(

@@ -96,3 +96,7 @@ class GitManager:
     def get_staged_files(self) -> list[str]:
         output = self._run("diff", "--cached", "--name-only")
         return [f.strip() for f in output.split("\n") if f.strip()]
+
+    def get_modified_files_between(self, ref1: str, ref2: str) -> list[str]:
+        output = self._run("diff", "--name-only", ref1, ref2)
+        return [f.strip() for f in output.split("\n") if f.strip()]

@@ -1,6 +1,7 @@
 """Core State Machine for phase lifecycle management."""
 
 from enum import Enum
+from pathlib import Path
 from typing import Optional
 from dataclasses import dataclass, field
 
@@ -28,6 +29,7 @@ class Phase:
     status: PhaseStatus = PhaseStatus.PENDING
     parallel: bool = False
     attempt_count: int = 0
+    file_scope: list[str] = field(default_factory=list)
 
 
 class StateMachine:
@@ -36,6 +38,7 @@ class StateMachine:
     def __init__(self) -> None:
         self._phases: dict[str, Phase] = {}
         self._start_commit: dict[str, Optional[str]] = {}
+        self._backups: dict[str, str] = {}
 
     def register_phase(self, phase: Phase) -> None:
         self._phases[phase.id] = phase
@@ -85,8 +88,26 @@ class StateMachine:
     def get_start_commit(self, phase_id: str) -> Optional[str]:
         return self._start_commit.get(phase_id)
 
+    def get_in_progress_parallel_phases(self) -> list[Phase]:
+        return [
+            p for p in self._phases.values()
+            if p.status == PhaseStatus.IN_PROGRESS and p.parallel
+        ]
+
     def check_loop_limit(self, phase_id: str, max_attempts: int = 3) -> bool:
         phase = self._phases.get(phase_id)
         if not phase:
             return False
         return phase.attempt_count >= max_attempts
+
+    def backup_file(self, file_path: str | Path, content: str) -> None:
+        self._backups[str(file_path)] = content
+
+    def get_backup(self, file_path: str | Path) -> str | None:
+        return self._backups.get(str(file_path))
+
+    def restore_backup(self, file_path: str | Path) -> str | None:
+        return self._backups.pop(str(file_path), None)
+
+    def clear_backups(self) -> None:
+        self._backups.clear()

@@ -36,6 +36,7 @@ class PhaseData:
     depends_on: list[str] = field(default_factory=list)
     status: str = "pending"
     parallel: bool = False
+    file_scope: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -123,6 +124,7 @@ class PlanParser:
             depends_on=data.get("depends_on", []),
             status=status,
             parallel=data.get("parallel", False),
+            file_scope=data.get("file_scope", []),
         )
 
     @staticmethod
@@ -137,6 +139,8 @@ class PlanParser:
                 "status": phase.status,
                 "parallel": phase.parallel,
             }
+            if phase.file_scope:
+                phase_dict["file_scope"] = phase.file_scope
             phases_list.append(phase_dict)
 
         front_matter = {"phases": phases_list}

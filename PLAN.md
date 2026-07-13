@@ -5,36 +5,55 @@ phases:
     depends_on: []
     status: "completed"
     parallel: false
+    file_scope:
+      - "src/state_machine.py"
+      - "src/server.py"
   - id: "phase_2_parser_engine"
     name: "Движок парсинга и валидации управляющих файлов"
     depends_on: ["phase_1_core_architecture"]
     status: "completed"
     parallel: false
+    file_scope:
+      - "src/file_parser.py"
   - id: "phase_3a_git_isolation"
     name: "Git-интеграция: Изоляция веток и контроль состояния репозитория"
     depends_on: ["phase_2_parser_engine"]
     status: "completed"
     parallel: true
+    file_scope:
+      - "src/git_operations.py"
   - id: "phase_3b_mcp_tools_api"
     name: "Реализация интерфейса MCP-инструментов (API сервера)"
     depends_on: ["phase_2_parser_engine"]
     status: "completed"
     parallel: true
+    file_scope:
+      - "src/server.py"
   - id: "phase_4_static_analysis"
     name: "Статический анализ конфликтов параллельного выполнения"
     depends_on: ["phase_3a_git_isolation", "phase_3b_mcp_tools_api"]
-    status: "pending"
+    status: "completed"
     parallel: false
+    file_scope:
+      - "src/server.py"
+      - "src/state_machine.py"
+      - "src/git_operations.py"
+      - "src/file_parser.py"
   - id: "phase_5_guardrails_limits"
     name: "Реализация защитных барьеров (Guardrails) и лимитов петель ИИ"
     depends_on: ["phase_4_static_analysis"]
-    status: "pending"
+    status: "completed"
     parallel: false
+    file_scope:
+      - "src/server.py"
+      - "src/state_machine.py"
   - id: "phase_6_logger_integration"
     name: "Интеграция логгера черного ящика в AGENTS.md"
     depends_on: ["phase_5_guardrails_limits"]
-    status: "pending"
+    status: "completed"
     parallel: false
+    file_scope:
+      - "src/server.py"
 ---
 
 # План разработки MCP-Orchestrator
