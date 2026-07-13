@@ -13,12 +13,12 @@ phases:
   - id: "phase_3a_git_isolation"
     name: "Git-интеграция: Изоляция веток и контроль состояния репозитория"
     depends_on: ["phase_2_parser_engine"]
-    status: "pending"
+    status: "completed"
     parallel: true
   - id: "phase_3b_mcp_tools_api"
     name: "Реализация интерфейса MCP-инструментов (API сервера)"
     depends_on: ["phase_2_parser_engine"]
-    status: "pending"
+    status: "completed"
     parallel: true
   - id: "phase_4_static_analysis"
     name: "Статический анализ конфликтов параллельного выполнения"
